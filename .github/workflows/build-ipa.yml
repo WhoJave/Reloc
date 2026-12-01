@@ -1,0 +1,69 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: xcodebuild unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Placeholder MFi credentials
+        run: |
+          # Gitignored local credentials. Empty placeholders let the folder
+          # resource phase package; a real device still needs valid MFi-v3 files.
+          dir="Reloc/Resources/MFi"
+          mkdir -p "$dir"
+          : > "$dir/certificate.p7b"
+          : > "$dir/identity.pk8"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Release (unsigned)
+        run: |
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          app="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$app"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          ditto "$app" build/Payload/Reloc.app
+          (cd build && zip -qr Reloc-unsigned.ipa Payload)
+          ls -lh build/Reloc-unsigned.ipa
+          unzip -l build/Reloc-unsigned.ipa | head -40
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-ipa
+          path: build/Reloc-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
